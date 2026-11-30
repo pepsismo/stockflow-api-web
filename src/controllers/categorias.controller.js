@@ -41,14 +41,14 @@ async function list(req, res, next) {
     const params = [];
 
     if (search) {
-      sql += ' WHERE c.nombre LIKE ? OR c.descripcion LIKE ?';
+      sql += ' WHERE c.nombre ILIKE $1 OR c.descripcion ILIKE $2';
       const pattern = `%${search}%`;
       params.push(pattern, pattern);
     }
 
     sql += ' GROUP BY c.id ORDER BY c.nombre ASC';
 
-    const [rows] = await db.execute(sql, params);
+    const { rows } = await db.query(sql, params);
     return res.status(200).json({
       ok: true,
       data: rows,
@@ -61,12 +61,12 @@ async function list(req, res, next) {
 
 async function getById(req, res, next) {
   try {
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT c.id, c.nombre, c.descripcion, c.created_at, c.updated_at,
               COUNT(p.id) AS total_productos
        FROM categorias c
        LEFT JOIN productos p ON p.categoria_id = c.id
-       WHERE c.id = ?
+       WHERE c.id = $1
        GROUP BY c.id`,
       [req.parsedId]
     );
@@ -98,14 +98,14 @@ async function create(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
-      'INSERT INTO categorias (nombre, descripcion) VALUES (?, ?)',
+    const { rows: inserted } = await db.query(
+      'INSERT INTO categorias (nombre, descripcion) VALUES ($1, $2) RETURNING id',
       [clean.nombre, clean.descripcion]
     );
 
-    const [created] = await db.execute(
-      'SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = ?',
-      [result.insertId]
+    const { rows: created } = await db.query(
+      'SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = $1',
+      [inserted[0].id]
     );
 
     return res.status(201).json({
@@ -129,20 +129,20 @@ async function update(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
-      'UPDATE categorias SET nombre = ?, descripcion = ? WHERE id = ?',
+    const result = await db.query(
+      'UPDATE categorias SET nombre = $1, descripcion = $2 WHERE id = $3',
       [clean.nombre, clean.descripcion, req.parsedId]
     );
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Categoría con id ${req.parsedId} no encontrada.`,
       });
     }
 
-    const [updated] = await db.execute(
-      'SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = ?',
+    const { rows: updated } = await db.query(
+      'SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = $1',
       [req.parsedId]
     );
 
@@ -158,9 +158,9 @@ async function update(req, res, next) {
 
 async function remove(req, res, next) {
   try {
-    const [result] = await db.execute('DELETE FROM categorias WHERE id = ?', [req.parsedId]);
+    const result = await db.query('DELETE FROM categorias WHERE id = $1', [req.parsedId]);
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Categoría con id ${req.parsedId} no encontrada.`,

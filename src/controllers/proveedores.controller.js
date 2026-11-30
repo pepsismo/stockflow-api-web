@@ -58,14 +58,14 @@ async function list(req, res, next) {
     const params = [];
 
     if (search) {
-      sql += ' WHERE pr.nombre LIKE ? OR pr.cuit LIKE ? OR pr.email LIKE ?';
+      sql += ' WHERE pr.nombre ILIKE $1 OR pr.cuit ILIKE $2 OR pr.email ILIKE $3';
       const pattern = `%${search}%`;
       params.push(pattern, pattern, pattern);
     }
 
     sql += ' GROUP BY pr.id ORDER BY pr.nombre ASC';
 
-    const [rows] = await db.execute(sql, params);
+    const { rows } = await db.query(sql, params);
     return res.status(200).json({
       ok: true,
       data: rows,
@@ -78,13 +78,13 @@ async function list(req, res, next) {
 
 async function getById(req, res, next) {
   try {
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT pr.id, pr.nombre, pr.cuit, pr.email, pr.telefono, pr.direccion,
               pr.created_at, pr.updated_at,
               COUNT(p.id) AS total_productos
        FROM proveedores pr
        LEFT JOIN productos p ON p.proveedor_id = pr.id
-       WHERE pr.id = ?
+       WHERE pr.id = $1
        GROUP BY pr.id`,
       [req.parsedId]
     );
@@ -116,16 +116,17 @@ async function create(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
+    const { rows: inserted } = await db.query(
       `INSERT INTO proveedores (nombre, cuit, email, telefono, direccion)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
       [clean.nombre, clean.cuit, clean.email, clean.telefono, clean.direccion]
     );
 
-    const [created] = await db.execute(
+    const { rows: created } = await db.query(
       `SELECT id, nombre, cuit, email, telefono, direccion, created_at, updated_at
-       FROM proveedores WHERE id = ?`,
-      [result.insertId]
+       FROM proveedores WHERE id = $1`,
+      [inserted[0].id]
     );
 
     return res.status(201).json({
@@ -149,23 +150,23 @@ async function update(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
+    const result = await db.query(
       `UPDATE proveedores
-       SET nombre = ?, cuit = ?, email = ?, telefono = ?, direccion = ?
-       WHERE id = ?`,
+       SET nombre = $1, cuit = $2, email = $3, telefono = $4, direccion = $5
+       WHERE id = $6`,
       [clean.nombre, clean.cuit, clean.email, clean.telefono, clean.direccion, req.parsedId]
     );
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Proveedor con id ${req.parsedId} no encontrado.`,
       });
     }
 
-    const [updated] = await db.execute(
+    const { rows: updated } = await db.query(
       `SELECT id, nombre, cuit, email, telefono, direccion, created_at, updated_at
-       FROM proveedores WHERE id = ?`,
+       FROM proveedores WHERE id = $1`,
       [req.parsedId]
     );
 
@@ -181,9 +182,9 @@ async function update(req, res, next) {
 
 async function remove(req, res, next) {
   try {
-    const [result] = await db.execute('DELETE FROM proveedores WHERE id = ?', [req.parsedId]);
+    const result = await db.query('DELETE FROM proveedores WHERE id = $1', [req.parsedId]);
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Proveedor con id ${req.parsedId} no encontrado.`,

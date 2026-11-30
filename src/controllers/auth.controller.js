@@ -45,7 +45,7 @@ async function register(req, res, next) {
     const normalizedEmail = email.trim().toLowerCase();
     const cleanNombre = nombre.trim();
 
-    const [existing] = await db.execute('SELECT id FROM usuarios WHERE email = ?', [
+    const { rows: existing } = await db.query('SELECT id FROM usuarios WHERE email = $1', [
       normalizedEmail,
     ]);
     if (existing.length > 0) {
@@ -58,13 +58,13 @@ async function register(req, res, next) {
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
     // Rol 2 = OPERADOR por defecto
-    const [result] = await db.execute(
-      'INSERT INTO usuarios (nombre, email, password_hash, rol_id, activo) VALUES (?, ?, ?, ?, ?)',
-      [cleanNombre, normalizedEmail, passwordHash, 2, 1]
+    const { rows: inserted } = await db.query(
+      'INSERT INTO usuarios (nombre, email, password_hash, rol_id, activo) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [cleanNombre, normalizedEmail, passwordHash, 2, true]
     );
 
     const user = {
-      id: result.insertId,
+      id: inserted[0].id,
       nombre: cleanNombre,
       email: normalizedEmail,
       rol: 'OPERADOR',
@@ -108,11 +108,11 @@ async function login(req, res, next) {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT u.id, u.nombre, u.email, u.password_hash, u.activo, r.nombre AS rol
        FROM usuarios u
        INNER JOIN roles r ON r.id = u.rol_id
-       WHERE u.email = ?`,
+       WHERE u.email = $1`,
       [normalizedEmail]
     );
 
@@ -165,11 +165,11 @@ async function login(req, res, next) {
 
 async function me(req, res, next) {
   try {
-    const [rows] = await db.execute(
+    const { rows } = await db.query(
       `SELECT u.id, u.nombre, u.email, u.activo, u.created_at, r.nombre AS rol
        FROM usuarios u
        INNER JOIN roles r ON r.id = u.rol_id
-       WHERE u.id = ?`,
+       WHERE u.id = $1`,
       [req.user.id]
     );
 

@@ -55,6 +55,7 @@ async function list(req, res, next) {
   try {
     const conditions = [];
     const params = [];
+    let paramIndex = 1;
 
     if (req.query.producto_id !== undefined && req.query.producto_id !== '') {
       const prodId = parsePositiveInt(req.query.producto_id);
@@ -64,8 +65,9 @@ async function list(req, res, next) {
           message: 'El filtro producto_id debe ser un entero positivo.',
         });
       }
-      conditions.push('m.producto_id = ?');
+      conditions.push(`m.producto_id = $${paramIndex}`);
       params.push(prodId);
+      paramIndex += 1;
     }
 
     if (req.query.tipo !== undefined && req.query.tipo !== '') {
@@ -76,8 +78,9 @@ async function list(req, res, next) {
           message: `El filtro tipo debe ser uno de: ${VALID_TIPOS.join(', ')}.`,
         });
       }
-      conditions.push('m.tipo = ?');
+      conditions.push(`m.tipo = $${paramIndex}`);
       params.push(tipo);
+      paramIndex += 1;
     }
 
     let sql = SELECT_MOVIMIENTO_BASE;
@@ -86,7 +89,7 @@ async function list(req, res, next) {
     }
     sql += ' ORDER BY m.fecha DESC, m.id DESC';
 
-    const [rows] = await db.execute(sql, params);
+    const { rows } = await db.query(sql, params);
     return res.status(200).json({
       ok: true,
       data: rows,
@@ -99,7 +102,7 @@ async function list(req, res, next) {
 
 async function getById(req, res, next) {
   try {
-    const [rows] = await db.execute(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = ?`, [req.parsedId]);
+    const { rows } = await db.query(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = $1`, [req.parsedId]);
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -127,17 +130,17 @@ async function create(req, res, next) {
     });
   }
 
-  const connection = await db.getConnection();
+  const client = await db.getClient();
   try {
-    await connection.beginTransaction();
+    await client.query('BEGIN');
 
-    const [prodRows] = await connection.execute(
-      'SELECT id, stock FROM productos WHERE id = ? FOR UPDATE',
+    const { rows: prodRows } = await client.query(
+      'SELECT id, stock FROM productos WHERE id = $1 FOR UPDATE',
       [clean.producto_id]
     );
 
     if (prodRows.length === 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(404).json({
         ok: false,
         message: `El producto con id ${clean.producto_id} no existe.`,
@@ -149,28 +152,29 @@ async function create(req, res, next) {
       clean.tipo === 'AJUSTE' ? clean.cantidad : currentStock + stockDelta(clean.tipo, clean.cantidad);
 
     if (nextStock < 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(400).json({
         ok: false,
         message: `Stock insuficiente. Stock actual: ${currentStock}, salida solicitada: ${clean.cantidad}.`,
       });
     }
 
-    await connection.execute('UPDATE productos SET stock = ? WHERE id = ?', [
+    await client.query('UPDATE productos SET stock = $1 WHERE id = $2', [
       nextStock,
       clean.producto_id,
     ]);
 
-    const [result] = await connection.execute(
+    const { rows: inserted } = await client.query(
       `INSERT INTO movimientos_inventario (producto_id, usuario_id, tipo, cantidad, motivo)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
       [clean.producto_id, req.user.id, clean.tipo, clean.cantidad, clean.motivo]
     );
 
-    await connection.commit();
+    await client.query('COMMIT');
 
-    const [created] = await db.execute(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = ?`, [
-      result.insertId,
+    const { rows: created } = await db.query(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = $1`, [
+      inserted[0].id,
     ]);
 
     return res.status(201).json({
@@ -179,10 +183,10 @@ async function create(req, res, next) {
       data: created[0],
     });
   } catch (err) {
-    await connection.rollback();
+    await client.query('ROLLBACK');
     return next(err);
   } finally {
-    connection.release();
+    client.release();
   }
 }
 
@@ -196,17 +200,17 @@ async function update(req, res, next) {
     });
   }
 
-  const connection = await db.getConnection();
+  const client = await db.getClient();
   try {
-    await connection.beginTransaction();
+    await client.query('BEGIN');
 
-    const [existingRows] = await connection.execute(
-      'SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = ? FOR UPDATE',
+    const { rows: existingRows } = await client.query(
+      'SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = $1 FOR UPDATE',
       [req.parsedId]
     );
 
     if (existingRows.length === 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(404).json({
         ok: false,
         message: `Movimiento con id ${req.parsedId} no encontrado.`,
@@ -216,13 +220,13 @@ async function update(req, res, next) {
     const oldMov = existingRows[0];
 
     // Verificar existencia del producto destino
-    const [targetProdRows] = await connection.execute(
-      'SELECT id, stock FROM productos WHERE id = ? FOR UPDATE',
+    const { rows: targetProdRows } = await client.query(
+      'SELECT id, stock FROM productos WHERE id = $1 FOR UPDATE',
       [clean.producto_id]
     );
 
     if (targetProdRows.length === 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(404).json({
         ok: false,
         message: `El producto con id ${clean.producto_id} no existe.`,
@@ -231,21 +235,21 @@ async function update(req, res, next) {
 
     // Revertir impacto del movimiento anterior si no era AJUSTE absoluto
     if (oldMov.tipo !== 'AJUSTE') {
-      const [oldProdRows] = await connection.execute(
-        'SELECT id, stock FROM productos WHERE id = ? FOR UPDATE',
+      const { rows: oldProdRows } = await client.query(
+        'SELECT id, stock FROM productos WHERE id = $1 FOR UPDATE',
         [oldMov.producto_id]
       );
       if (oldProdRows.length > 0) {
         const revertedStock =
           Number(oldProdRows[0].stock) - stockDelta(oldMov.tipo, Number(oldMov.cantidad));
         if (revertedStock < 0) {
-          await connection.rollback();
+          await client.query('ROLLBACK');
           return res.status(400).json({
             ok: false,
             message: 'No se puede modificar este movimiento porque dejaría el stock negativo.',
           });
         }
-        await connection.execute('UPDATE productos SET stock = ? WHERE id = ?', [
+        await client.query('UPDATE productos SET stock = $1 WHERE id = $2', [
           revertedStock,
           oldMov.producto_id,
         ]);
@@ -253,8 +257,8 @@ async function update(req, res, next) {
     }
 
     // Recalcular stock con el nuevo valor
-    const [freshTargetRows] = await connection.execute(
-      'SELECT stock FROM productos WHERE id = ? FOR UPDATE',
+    const { rows: freshTargetRows } = await client.query(
+      'SELECT stock FROM productos WHERE id = $1 FOR UPDATE',
       [clean.producto_id]
     );
     const currentStock = Number(freshTargetRows[0].stock);
@@ -262,28 +266,30 @@ async function update(req, res, next) {
       clean.tipo === 'AJUSTE' ? clean.cantidad : currentStock + stockDelta(clean.tipo, clean.cantidad);
 
     if (nextStock < 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(400).json({
         ok: false,
         message: `Stock insuficiente tras la modificación. Disponible: ${currentStock}.`,
       });
     }
 
-    await connection.execute('UPDATE productos SET stock = ? WHERE id = ?', [
+    await client.query('UPDATE productos SET stock = $1 WHERE id = $2', [
       nextStock,
       clean.producto_id,
     ]);
 
-    await connection.execute(
+    await client.query(
       `UPDATE movimientos_inventario
-       SET producto_id = ?, tipo = ?, cantidad = ?, motivo = ?
-       WHERE id = ?`,
+       SET producto_id = $1, tipo = $2, cantidad = $3, motivo = $4
+       WHERE id = $5`,
       [clean.producto_id, clean.tipo, clean.cantidad, clean.motivo, req.parsedId]
     );
 
-    await connection.commit();
+    await client.query('COMMIT');
 
-    const [updated] = await db.execute(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = ?`, [req.parsedId]);
+    const { rows: updated } = await db.query(`${SELECT_MOVIMIENTO_BASE} WHERE m.id = $1`, [
+      req.parsedId,
+    ]);
 
     return res.status(200).json({
       ok: true,
@@ -291,25 +297,25 @@ async function update(req, res, next) {
       data: updated[0],
     });
   } catch (err) {
-    await connection.rollback();
+    await client.query('ROLLBACK');
     return next(err);
   } finally {
-    connection.release();
+    client.release();
   }
 }
 
 async function remove(req, res, next) {
-  const connection = await db.getConnection();
+  const client = await db.getClient();
   try {
-    await connection.beginTransaction();
+    await client.query('BEGIN');
 
-    const [existingRows] = await connection.execute(
-      'SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = ? FOR UPDATE',
+    const { rows: existingRows } = await client.query(
+      'SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = $1 FOR UPDATE',
       [req.parsedId]
     );
 
     if (existingRows.length === 0) {
-      await connection.rollback();
+      await client.query('ROLLBACK');
       return res.status(404).json({
         ok: false,
         message: `Movimiento con id ${req.parsedId} no encontrado.`,
@@ -319,29 +325,29 @@ async function remove(req, res, next) {
     const mov = existingRows[0];
 
     if (mov.tipo !== 'AJUSTE') {
-      const [prodRows] = await connection.execute(
-        'SELECT stock FROM productos WHERE id = ? FOR UPDATE',
+      const { rows: prodRows } = await client.query(
+        'SELECT stock FROM productos WHERE id = $1 FOR UPDATE',
         [mov.producto_id]
       );
       if (prodRows.length > 0) {
         const revertedStock =
           Number(prodRows[0].stock) - stockDelta(mov.tipo, Number(mov.cantidad));
         if (revertedStock < 0) {
-          await connection.rollback();
+          await client.query('ROLLBACK');
           return res.status(400).json({
             ok: false,
             message: 'No se puede eliminar el movimiento porque dejaría el stock negativo.',
           });
         }
-        await connection.execute('UPDATE productos SET stock = ? WHERE id = ?', [
+        await client.query('UPDATE productos SET stock = $1 WHERE id = $2', [
           revertedStock,
           mov.producto_id,
         ]);
       }
     }
 
-    await connection.execute('DELETE FROM movimientos_inventario WHERE id = ?', [req.parsedId]);
-    await connection.commit();
+    await client.query('DELETE FROM movimientos_inventario WHERE id = $1', [req.parsedId]);
+    await client.query('COMMIT');
 
     return res.status(200).json({
       ok: true,
@@ -349,10 +355,10 @@ async function remove(req, res, next) {
       data: { id: req.parsedId },
     });
   } catch (err) {
-    await connection.rollback();
+    await client.query('ROLLBACK');
     return next(err);
   } finally {
-    connection.release();
+    client.release();
   }
 }
 

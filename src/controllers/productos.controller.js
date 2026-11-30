@@ -93,11 +93,15 @@ async function list(req, res, next) {
   try {
     const conditions = [];
     const params = [];
+    let paramIndex = 1;
 
     if (typeof req.query.search === 'string' && req.query.search.trim()) {
       const pattern = `%${req.query.search.trim()}%`;
-      conditions.push('(p.nombre LIKE ? OR p.codigo LIKE ? OR p.descripcion LIKE ?)');
+      conditions.push(
+        `(p.nombre ILIKE $${paramIndex} OR p.codigo ILIKE $${paramIndex + 1} OR p.descripcion ILIKE $${paramIndex + 2})`
+      );
       params.push(pattern, pattern, pattern);
+      paramIndex += 3;
     }
 
     if (req.query.categoria_id !== undefined && req.query.categoria_id !== '') {
@@ -108,8 +112,9 @@ async function list(req, res, next) {
           message: 'El filtro categoria_id debe ser un entero positivo.',
         });
       }
-      conditions.push('p.categoria_id = ?');
+      conditions.push(`p.categoria_id = $${paramIndex}`);
       params.push(catId);
+      paramIndex += 1;
     }
 
     if (req.query.proveedor_id !== undefined && req.query.proveedor_id !== '') {
@@ -120,8 +125,9 @@ async function list(req, res, next) {
           message: 'El filtro proveedor_id debe ser un entero positivo.',
         });
       }
-      conditions.push('p.proveedor_id = ?');
+      conditions.push(`p.proveedor_id = $${paramIndex}`);
       params.push(provId);
+      paramIndex += 1;
     }
 
     if (req.query.stock_bajo === 'true') {
@@ -134,7 +140,7 @@ async function list(req, res, next) {
     }
     sql += ' ORDER BY p.id DESC';
 
-    const [rows] = await db.execute(sql, params);
+    const { rows } = await db.query(sql, params);
     return res.status(200).json({
       ok: true,
       data: rows,
@@ -147,7 +153,7 @@ async function list(req, res, next) {
 
 async function getById(req, res, next) {
   try {
-    const [rows] = await db.execute(`${SELECT_PRODUCT_BASE} WHERE p.id = ?`, [req.parsedId]);
+    const { rows } = await db.query(`${SELECT_PRODUCT_BASE} WHERE p.id = $1`, [req.parsedId]);
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -176,10 +182,11 @@ async function create(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
+    const { rows: inserted } = await db.query(
       `INSERT INTO productos
         (codigo, nombre, descripcion, precio, stock, stock_minimo, categoria_id, proveedor_id, usuario_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id`,
       [
         clean.codigo,
         clean.nombre,
@@ -193,8 +200,8 @@ async function create(req, res, next) {
       ]
     );
 
-    const [created] = await db.execute(`${SELECT_PRODUCT_BASE} WHERE p.id = ?`, [
-      result.insertId,
+    const { rows: created } = await db.query(`${SELECT_PRODUCT_BASE} WHERE p.id = $1`, [
+      inserted[0].id,
     ]);
 
     return res.status(201).json({
@@ -218,11 +225,11 @@ async function update(req, res, next) {
       });
     }
 
-    const [result] = await db.execute(
+    const result = await db.query(
       `UPDATE productos
-       SET codigo = ?, nombre = ?, descripcion = ?, precio = ?, stock = ?,
-           stock_minimo = ?, categoria_id = ?, proveedor_id = ?
-       WHERE id = ?`,
+       SET codigo = $1, nombre = $2, descripcion = $3, precio = $4, stock = $5,
+           stock_minimo = $6, categoria_id = $7, proveedor_id = $8
+       WHERE id = $9`,
       [
         clean.codigo,
         clean.nombre,
@@ -236,14 +243,16 @@ async function update(req, res, next) {
       ]
     );
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Producto con id ${req.parsedId} no encontrado.`,
       });
     }
 
-    const [updated] = await db.execute(`${SELECT_PRODUCT_BASE} WHERE p.id = ?`, [req.parsedId]);
+    const { rows: updated } = await db.query(`${SELECT_PRODUCT_BASE} WHERE p.id = $1`, [
+      req.parsedId,
+    ]);
 
     return res.status(200).json({
       ok: true,
@@ -257,9 +266,9 @@ async function update(req, res, next) {
 
 async function remove(req, res, next) {
   try {
-    const [result] = await db.execute('DELETE FROM productos WHERE id = ?', [req.parsedId]);
+    const result = await db.query('DELETE FROM productos WHERE id = $1', [req.parsedId]);
 
-    if (result.affectedRows === 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
         ok: false,
         message: `Producto con id ${req.parsedId} no encontrado.`,

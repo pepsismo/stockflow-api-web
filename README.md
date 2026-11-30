@@ -1,6 +1,6 @@
 # StockFlow — Sistema Web y API REST Adaptable a Aplicaciones
 
-Sistema completo de gestión de inventario desarrollado con **Node.js (Express)**, **MySQL**, **JWT + bcrypt** y un frontend en **HTML5, CSS3 y JavaScript (fetch)**.
+Sistema completo de gestión de inventario desarrollado con **Node.js (Express)**, **PostgreSQL (Supabase)**, **JWT + bcrypt** y un frontend en **HTML5, CSS3 y JavaScript (fetch)**.
 
 La API REST está diseñada bajo el patrón stateless (`Authorization: Bearer <token>`) con CORS configurable y respuestas JSON uniformes, por lo que puede consumirse directamente tanto desde el cliente web incluido como desde aplicaciones móviles (Flutter, React Native, Android, iOS, Ionic/Capacitor) o de escritorio.
 
@@ -8,7 +8,7 @@ La API REST está diseñada bajo el patrón stateless (`Authorization: Bearer <t
 
 ## Cumplimiento de Requerimientos
 
-1. **Base de datos MySQL (6 tablas relacionadas con PK y FK)**:
+1. **Base de datos PostgreSQL en Supabase (6 tablas relacionadas con PK y FK)**:
    - `roles` (`id` PK)
    - `usuarios` (`id` PK, `rol_id` FK -> `roles.id`)
    - `categorias` (`id` PK)
@@ -24,7 +24,7 @@ La API REST está diseñada bajo el patrón stateless (`Authorization: Bearer <t
    - Productos (`/api/productos`)
    - Movimientos de inventario (`/api/movimientos`, con actualización transaccional del stock)
 4. **API REST robusta en Express**:
-   - Consultas parametrizadas con `mysql2/promise` (`?`).
+   - Consultas parametrizadas con `pg` (`$1, $2, ...`).
    - Validación estricta de tipos, rangos, formatos y claves foráneas.
    - Códigos HTTP semánticos: `200`, `201`, `400`, `401`, `404`, `500`.
 5. **Interfaz web (HTML, CSS y JS con `fetch`)**:
@@ -44,7 +44,7 @@ npm install
 
 ### 2. Configurar variables de entorno
 
-Copiá `.env.example` a `.env` y completá tus credenciales de MySQL:
+Copiá `.env.example` a `.env` y pegá tu `DATABASE_URL` de Supabase (recomendado: **Session Pooler** en *Supabase Dashboard → Connect*):
 
 ```bash
 copy .env.example .env
@@ -58,12 +58,12 @@ copy .env.example .env
 npm run db:init
 ```
 
-Esto ejecuta `database/schema.sql` y crea el usuario administrador demo:
+Esto ejecuta `database/schema.sql` en tu proyecto de Supabase y crea el usuario administrador demo:
 - **Email:** `admin@stockflow.com`
 - **Contraseña:** `Admin123!`
 
-**Opción B (manual en MySQL Workbench / phpMyAdmin / CLI):**
-Importá el archivo `database/schema.sql` y luego registrá un usuario desde la web o `POST /api/auth/register`.
+**Opción B (manual en Supabase SQL Editor):**
+Pegá y ejecutá el contenido de `database/schema.sql` en el **SQL Editor** de Supabase y luego registrá un usuario desde la web o `POST /api/auth/register`.
 
 ### 4. Iniciar el servidor
 
@@ -84,7 +84,7 @@ npm run dev
 ### Autenticación y Estado
 | Método | Ruta | Sesión | Descripción |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | Pública | Verifica estado del servidor y conexión MySQL |
+| `GET` | `/api/health` | Pública | Verifica estado del servidor y conexión a Supabase PostgreSQL |
 | `GET` | `/api/resumen` | Pública | KPIs para dashboard web o app móvil |
 | `POST` | `/api/auth/register` | Pública | Registro de usuario (hash `bcrypt`) -> `201` |
 | `POST` | `/api/auth/login` | Pública | Login con verificación `bcrypt` y entrega de JWT -> `200` |
@@ -113,7 +113,7 @@ npm run dev
 
 ## Pruebas
 
-### Pruebas automatizadas de la API (sin requerir MySQL corriendo)
+### Pruebas automatizadas de la API (sin requerir conexión a Supabase)
 
 ```bash
 npm test
@@ -122,5 +122,5 @@ npm test
 ### Pruebas con Postman
 
 1. Abrí Postman -> **Import** -> seleccioná `postman/StockFlow_API.postman_collection.json`.
-2. Asegurate de tener el servidor corriendo (`npm start`) y MySQL inicializado (`npm run db:init`).
+2. Asegurate de tener el servidor corriendo (`npm start`) y `DATABASE_URL` apuntando a Supabase (`npm run db:init` si aún no cargaste el esquema).
 3. Ejecutá la colección completa con **Collection Runner** o request por request (el login guarda automáticamente la variable `{{token}}`).

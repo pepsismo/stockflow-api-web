@@ -20,25 +20,36 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  // Errores conocidos de MySQL
-  if (err.code === 'ER_DUP_ENTRY') {
+  // Errores conocidos de PostgreSQL (Supabase)
+  if (err.code === '23505') {
     return res.status(400).json({
       ok: false,
       message: 'Ya existe un registro con ese valor único (duplicado).',
     });
   }
 
-  if (err.code === 'ER_NO_REFERENCED_ROW_2') {
+  if (err.code === '23503') {
+    const isDeleteConflict =
+      typeof err.detail === 'string' && err.detail.toLowerCase().includes('is still referenced');
     return res.status(400).json({
       ok: false,
-      message: 'Referencia inválida: el registro relacionado (clave foránea) no existe.',
+      message: isDeleteConflict
+        ? 'No se puede eliminar este registro porque tiene elementos relacionados.'
+        : 'Referencia inválida: el registro relacionado (clave foránea) no existe.',
     });
   }
 
-  if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+  if (err.code === '23514') {
     return res.status(400).json({
       ok: false,
-      message: 'No se puede eliminar este registro porque tiene elementos relacionados.',
+      message: 'Los datos incumplen una restricción de validación en la base de datos.',
+    });
+  }
+
+  if (err.code === '22P02') {
+    return res.status(400).json({
+      ok: false,
+      message: 'Formato de dato inválido para la consulta.',
     });
   }
 

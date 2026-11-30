@@ -10,7 +10,7 @@ const router = express.Router();
 
 router.get('/health', async (req, res) => {
   try {
-    await db.execute('SELECT 1 AS ok');
+    await db.query('SELECT 1 AS ok');
     return res.status(200).json({
       ok: true,
       service: 'StockFlow REST API',
@@ -24,14 +24,14 @@ router.get('/health', async (req, res) => {
       service: 'StockFlow REST API',
       status: 'degraded',
       database: 'disconnected',
-      message: 'No se pudo conectar a la base de datos MySQL.',
+      message: 'No se pudo conectar a la base de datos PostgreSQL (Supabase).',
     });
   }
 });
 
 router.get('/resumen', async (req, res, next) => {
   try {
-    const [[totales]] = await db.execute(`
+    const { rows } = await db.query(`
       SELECT
         (SELECT COUNT(*) FROM productos) AS total_productos,
         (SELECT COUNT(*) FROM productos WHERE stock <= stock_minimo) AS productos_stock_bajo,
@@ -44,7 +44,7 @@ router.get('/resumen', async (req, res, next) => {
 
     return res.status(200).json({
       ok: true,
-      data: totales,
+      data: rows[0],
     });
   } catch (err) {
     return next(err);

@@ -7,7 +7,7 @@ const app = require('../app');
 
 // Base de datos en memoria para probar todos los endpoints, validaciones,
 // autenticación JWT/bcrypt, transacciones y códigos HTTP (200, 201, 400, 401, 404, 500)
-// de forma determinista y sin depender de un servicio MySQL activo.
+// de forma determinista y sin depender de conexión externa a Supabase.
 function createInMemoryDbMock() {
   const store = {
     nextIds: { usuarios: 1, categorias: 2, proveedores: 2, productos: 2, movimientos: 1 },
@@ -51,20 +51,24 @@ function createInMemoryDbMock() {
     forceError: false,
   };
 
-  async function execute(sql, params = []) {
+  async function query(sql, params = []) {
     if (store.forceError) {
       throw new Error('Simulated DB failure');
     }
 
     const q = sql.replace(/\s+/g, ' ').trim();
 
+    if (q === 'BEGIN' || q === 'COMMIT' || q === 'ROLLBACK') {
+      return { rows: [], rowCount: 0 };
+    }
+
     if (q === 'SELECT 1 AS ok' || q === 'SELECT 1') {
-      return [[{ ok: 1 }]];
+      return { rows: [{ ok: 1 }], rowCount: 1 };
     }
 
     if (q.includes('AS total_productos') && q.includes('AS total_movimientos')) {
-      return [
-        [
+      return {
+        rows: [
           {
             total_productos: store.productos.length,
             productos_stock_bajo: store.productos.filter((p) => p.stock <= p.stock_minimo).length,
@@ -75,114 +79,114 @@ function createInMemoryDbMock() {
             total_movimientos: store.movimientos.length,
           },
         ],
-      ];
+        rowCount: 1,
+      };
     }
 
     // --- USUARIOS / AUTH ---
-    if (q.startsWith('SELECT id FROM usuarios WHERE email = ?')) {
-      return [store.usuarios.filter((u) => u.email === params[0]).map((u) => ({ id: u.id }))];
+    if (q.startsWith('SELECT id FROM usuarios WHERE email = $1')) {
+      const rows = store.usuarios.filter((u) => u.email === params[0]).map((u) => ({ id: u.id }));
+      return { rows, rowCount: rows.length };
     }
     if (q.startsWith('INSERT INTO usuarios')) {
       const [nombre, email, password_hash, rol_id, activo] = params;
       const id = store.nextIds.usuarios++;
       store.usuarios.push({ id, nombre, email, password_hash, rol_id, activo, created_at: new Date() });
-      return [{ insertId: id, affectedRows: 1 }];
+      return { rows: [{ id }], rowCount: 1 };
     }
-    if (q.includes('FROM usuarios u') && q.includes('WHERE u.email = ?')) {
+    if (q.includes('FROM usuarios u') && q.includes('WHERE u.email = $1')) {
       const u = store.usuarios.find((x) => x.email === params[0]);
-      if (!u) return [[]];
+      if (!u) return { rows: [], rowCount: 0 };
       const rol = store.roles.find((r) => r.id === u.rol_id)?.nombre || 'OPERADOR';
-      return [[{ ...u, rol }]];
+      return { rows: [{ ...u, rol }], rowCount: 1 };
     }
-    if (q.includes('FROM usuarios u') && q.includes('WHERE u.id = ?')) {
+    if (q.includes('FROM usuarios u') && q.includes('WHERE u.id = $1')) {
       const u = store.usuarios.find((x) => x.id === params[0]);
-      if (!u) return [[]];
+      if (!u) return { rows: [], rowCount: 0 };
       const rol = store.roles.find((r) => r.id === u.rol_id)?.nombre || 'OPERADOR';
       const { password_hash, ...safe } = u;
-      return [[{ ...safe, rol }]];
+      return { rows: [{ ...safe, rol }], rowCount: 1 };
     }
 
     // --- CATEGORIAS ---
-    if (q.includes('FROM categorias c') && q.includes('WHERE c.id = ?')) {
+    if (q.includes('FROM categorias c') && q.includes('WHERE c.id = $1')) {
       const c = store.categorias.find((x) => x.id === params[0]);
-      if (!c) return [[]];
+      if (!c) return { rows: [], rowCount: 0 };
       const total_productos = store.productos.filter((p) => p.categoria_id === c.id).length;
-      return [[{ ...c, total_productos }]];
+      return { rows: [{ ...c, total_productos }], rowCount: 1 };
     }
     if (q.includes('FROM categorias c')) {
-      return [
-        store.categorias.map((c) => ({
-          ...c,
-          total_productos: store.productos.filter((p) => p.categoria_id === c.id).length,
-        })),
-      ];
+      const rows = store.categorias.map((c) => ({
+        ...c,
+        total_productos: store.productos.filter((p) => p.categoria_id === c.id).length,
+      }));
+      return { rows, rowCount: rows.length };
     }
-    if (q.startsWith('SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = ?')) {
+    if (q.startsWith('SELECT id, nombre, descripcion, created_at, updated_at FROM categorias WHERE id = $1')) {
       const c = store.categorias.find((x) => x.id === params[0]);
-      return [c ? [c] : []];
+      return { rows: c ? [c] : [], rowCount: c ? 1 : 0 };
     }
     if (q.startsWith('INSERT INTO categorias')) {
       const [nombre, descripcion] = params;
       if (store.categorias.some((c) => c.nombre.toLowerCase() === nombre.toLowerCase())) {
         const err = new Error('Duplicate');
-        err.code = 'ER_DUP_ENTRY';
+        err.code = '23505';
         throw err;
       }
       const id = store.nextIds.categorias++;
       store.categorias.push({ id, nombre, descripcion, created_at: new Date(), updated_at: new Date() });
-      return [{ insertId: id, affectedRows: 1 }];
+      return { rows: [{ id }], rowCount: 1 };
     }
     if (q.startsWith('UPDATE categorias SET')) {
       const [nombre, descripcion, id] = params;
       const idx = store.categorias.findIndex((c) => c.id === id);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.categorias[idx] = { ...store.categorias[idx], nombre, descripcion, updated_at: new Date() };
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
-    if (q.startsWith('DELETE FROM categorias WHERE id = ?')) {
+    if (q.startsWith('DELETE FROM categorias WHERE id = $1')) {
       const idx = store.categorias.findIndex((c) => c.id === params[0]);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.categorias.splice(idx, 1);
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
 
     // --- PROVEEDORES ---
-    if (q.includes('FROM proveedores pr') && q.includes('WHERE pr.id = ?')) {
+    if (q.includes('FROM proveedores pr') && q.includes('WHERE pr.id = $1')) {
       const pr = store.proveedores.find((x) => x.id === params[0]);
-      if (!pr) return [[]];
+      if (!pr) return { rows: [], rowCount: 0 };
       const total_productos = store.productos.filter((p) => p.proveedor_id === pr.id).length;
-      return [[{ ...pr, total_productos }]];
+      return { rows: [{ ...pr, total_productos }], rowCount: 1 };
     }
     if (q.includes('FROM proveedores pr')) {
-      return [
-        store.proveedores.map((pr) => ({
-          ...pr,
-          total_productos: store.productos.filter((p) => p.proveedor_id === pr.id).length,
-        })),
-      ];
+      const rows = store.proveedores.map((pr) => ({
+        ...pr,
+        total_productos: store.productos.filter((p) => p.proveedor_id === pr.id).length,
+      }));
+      return { rows, rowCount: rows.length };
     }
     if (q.startsWith('SELECT id, nombre, cuit, email')) {
       const pr = store.proveedores.find((x) => x.id === params[0]);
-      return [pr ? [pr] : []];
+      return { rows: pr ? [pr] : [], rowCount: pr ? 1 : 0 };
     }
     if (q.startsWith('INSERT INTO proveedores')) {
       const [nombre, cuit, email, telefono, direccion] = params;
       const id = store.nextIds.proveedores++;
       store.proveedores.push({ id, nombre, cuit, email, telefono, direccion, created_at: new Date(), updated_at: new Date() });
-      return [{ insertId: id, affectedRows: 1 }];
+      return { rows: [{ id }], rowCount: 1 };
     }
     if (q.startsWith('UPDATE proveedores SET')) {
       const [nombre, cuit, email, telefono, direccion, id] = params;
       const idx = store.proveedores.findIndex((p) => p.id === id);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.proveedores[idx] = { ...store.proveedores[idx], nombre, cuit, email, telefono, direccion };
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
-    if (q.startsWith('DELETE FROM proveedores WHERE id = ?')) {
+    if (q.startsWith('DELETE FROM proveedores WHERE id = $1')) {
       const idx = store.proveedores.findIndex((p) => p.id === params[0]);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.proveedores.splice(idx, 1);
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
 
     // --- PRODUCTOS ---
@@ -193,21 +197,22 @@ function createInMemoryDbMock() {
       usuario_nombre: store.usuarios.find((u) => u.id === p.usuario_id)?.nombre || null,
     });
 
-    if (q.includes('FROM productos p') && q.includes('WHERE p.id = ?')) {
+    if (q.includes('FROM productos p') && q.includes('WHERE p.id = $1')) {
       const p = store.productos.find((x) => x.id === params[0]);
-      return [p ? [hydrateProduct(p)] : []];
+      return { rows: p ? [hydrateProduct(p)] : [], rowCount: p ? 1 : 0 };
     }
     if (q.includes('FROM productos p')) {
-      return [store.productos.map(hydrateProduct)];
+      const rows = store.productos.map(hydrateProduct);
+      return { rows, rowCount: rows.length };
     }
-    if (q.startsWith('SELECT id, stock FROM productos WHERE id = ?') || q.startsWith('SELECT stock FROM productos WHERE id = ?')) {
+    if (q.startsWith('SELECT id, stock FROM productos WHERE id = $1') || q.startsWith('SELECT stock FROM productos WHERE id = $1')) {
       const p = store.productos.find((x) => x.id === params[0]);
-      return [p ? [{ id: p.id, stock: p.stock }] : []];
+      return { rows: p ? [{ id: p.id, stock: p.stock }] : [], rowCount: p ? 1 : 0 };
     }
-    if (q.startsWith('UPDATE productos SET stock = ? WHERE id = ?')) {
+    if (q.startsWith('UPDATE productos SET stock = $1 WHERE id = $2')) {
       const p = store.productos.find((x) => x.id === params[1]);
       if (p) p.stock = params[0];
-      return [{ affectedRows: p ? 1 : 0 }];
+      return { rows: [], rowCount: p ? 1 : 0 };
     }
     if (q.startsWith('INSERT INTO productos')) {
       const [codigo, nombre, descripcion, precio, stock, stock_minimo, categoria_id, proveedor_id, usuario_id] = params;
@@ -226,12 +231,12 @@ function createInMemoryDbMock() {
         created_at: new Date(),
         updated_at: new Date(),
       });
-      return [{ insertId: id, affectedRows: 1 }];
+      return { rows: [{ id }], rowCount: 1 };
     }
-    if (q.startsWith('UPDATE productos SET codigo = ?')) {
+    if (q.startsWith('UPDATE productos SET codigo = $1')) {
       const [codigo, nombre, descripcion, precio, stock, stock_minimo, categoria_id, proveedor_id, id] = params;
       const idx = store.productos.findIndex((p) => p.id === id);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.productos[idx] = {
         ...store.productos[idx],
         codigo,
@@ -243,13 +248,13 @@ function createInMemoryDbMock() {
         categoria_id,
         proveedor_id,
       };
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
-    if (q.startsWith('DELETE FROM productos WHERE id = ?')) {
+    if (q.startsWith('DELETE FROM productos WHERE id = $1')) {
       const idx = store.productos.findIndex((p) => p.id === params[0]);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.productos.splice(idx, 1);
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
 
     // --- MOVIMIENTOS ---
@@ -264,35 +269,36 @@ function createInMemoryDbMock() {
       };
     };
 
-    if (q.includes('FROM movimientos_inventario m') && q.includes('WHERE m.id = ?')) {
+    if (q.includes('FROM movimientos_inventario m') && q.includes('WHERE m.id = $1')) {
       const m = store.movimientos.find((x) => x.id === params[0]);
-      return [m ? [hydrateMovimiento(m)] : []];
+      return { rows: m ? [hydrateMovimiento(m)] : [], rowCount: m ? 1 : 0 };
     }
     if (q.includes('FROM movimientos_inventario m')) {
-      return [store.movimientos.map(hydrateMovimiento)];
+      const rows = store.movimientos.map(hydrateMovimiento);
+      return { rows, rowCount: rows.length };
     }
-    if (q.startsWith('SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = ?')) {
+    if (q.startsWith('SELECT id, producto_id, tipo, cantidad FROM movimientos_inventario WHERE id = $1')) {
       const m = store.movimientos.find((x) => x.id === params[0]);
-      return [m ? [m] : []];
+      return { rows: m ? [m] : [], rowCount: m ? 1 : 0 };
     }
     if (q.startsWith('INSERT INTO movimientos_inventario')) {
       const [producto_id, usuario_id, tipo, cantidad, motivo] = params;
       const id = store.nextIds.movimientos++;
       store.movimientos.push({ id, producto_id, usuario_id, tipo, cantidad, motivo, fecha: new Date() });
-      return [{ insertId: id, affectedRows: 1 }];
+      return { rows: [{ id }], rowCount: 1 };
     }
     if (q.startsWith('UPDATE movimientos_inventario SET')) {
       const [producto_id, tipo, cantidad, motivo, id] = params;
       const idx = store.movimientos.findIndex((m) => m.id === id);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.movimientos[idx] = { ...store.movimientos[idx], producto_id, tipo, cantidad, motivo };
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
-    if (q.startsWith('DELETE FROM movimientos_inventario WHERE id = ?')) {
+    if (q.startsWith('DELETE FROM movimientos_inventario WHERE id = $1')) {
       const idx = store.movimientos.findIndex((m) => m.id === params[0]);
-      if (idx === -1) return [{ affectedRows: 0 }];
+      if (idx === -1) return { rows: [], rowCount: 0 };
       store.movimientos.splice(idx, 1);
-      return [{ affectedRows: 1 }];
+      return { rows: [], rowCount: 1 };
     }
 
     throw new Error(`Unmocked SQL query: ${q}`);
@@ -300,13 +306,10 @@ function createInMemoryDbMock() {
 
   return {
     store,
-    execute,
-    async getConnection() {
+    query,
+    async getClient() {
       return {
-        execute,
-        async beginTransaction() {},
-        async commit() {},
-        async rollback() {},
+        query,
         release() {},
       };
     },
@@ -321,8 +324,8 @@ describe('StockFlow REST API - Pruebas integrales de Auth, CRUDs y Códigos HTTP
 
   before(async () => {
     mock = createInMemoryDbMock();
-    db.execute = mock.execute;
-    db.getConnection = mock.getConnection;
+    db.query = mock.query;
+    db.getClient = mock.getClient;
 
     await new Promise((resolve) => {
       server = app.listen(0, () => {
