@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StockFlow — Sistema de Gestión de Inventario</title>
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Sidebar de navegación -->
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">SF</div>
+          <div>
+            <h1>StockFlow</h1>
+            <p>Inventario &amp; API REST</p>
+          </div>
+        </div>
+
+        <nav class="nav-menu" aria-label="Navegación principal">
+          <button class="nav-item active" data-section="dashboard">
+            <span class="nav-icon">◈</span>
+            <span>Resumen</span>
+          </button>
+          <button class="nav-item" data-section="productos">
+            <span class="nav-icon">◫</span>
+            <span>Productos</span>
+          </button>
+          <button class="nav-item" data-section="categorias">
+            <span class="nav-icon">◰</span>
+            <span>Categorías</span>
+          </button>
+          <button class="nav-item" data-section="proveedores">
+            <span class="nav-icon">◷</span>
+            <span>Proveedores</span>
+          </button>
+          <button class="nav-item" data-section="movimientos">
+            <span class="nav-icon">⇄</span>
+            <span>Movimientos</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="api-status" id="apiStatus">
+            <span class="status-dot"></span>
+            <span>Verificando API...</span>
+          </div>
+          <small>REST API adaptable a apps (JWT)</small>
+        </div>
+      </aside>
+
+      <!-- Contenido principal -->
+      <div class="main-wrapper">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Menú">
+              ☰
+            </button>
+            <div>
+              <h2 id="pageTitle">Resumen General</h2>
+              <p id="pageSubtitle" class="muted">
+                Estado del inventario en tiempo real
+              </p>
+            </div>
+          </div>
+
+          <div class="topbar-actions" id="authHeaderArea">
+            <!-- Renderizado dinámico según sesión -->
+          </div>
+        </header>
+
+        <main class="content">
+          <!-- Banner informativo cuando no hay sesión iniciada -->
+          <div class="auth-banner hidden" id="guestBanner">
+            <div>
+              <strong>Modo solo lectura:</strong> Podés consultar el catálogo libremente.
+              Para crear, modificar o eliminar registros debés iniciar sesión.
+            </div>
+            <button class="btn btn-primary btn-sm" id="bannerLoginBtn">Iniciar sesión</button>
+          </div>
+
+          <!-- SECCIÓN: DASHBOARD -->
+          <section id="section-dashboard" class="view-section active">
+            <div class="kpi-grid" id="kpiGrid">
+              <article class="kpi-card">
+                <span class="kpi-label">Productos registrados</span>
+                <strong class="kpi-value" id="kpiProductos">—</strong>
+                <span class="kpi-sub" id="kpiUnidades">0 unidades en stock</span>
+              </article>
+              <article class="kpi-card">
+                <span class="kpi-label">Valor del inventario</span>
+                <strong class="kpi-value" id="kpiValor">—</strong>
+                <span class="kpi-sub">Valuación total actual</span>
+              </article>
+              <article class="kpi-card kpi-warn">
+                <span class="kpi-label">Alertas de stock bajo</span>
+                <strong class="kpi-value" id="kpiStockBajo">—</strong>
+                <span class="kpi-sub">Stock igual o menor al mínimo</span>
+              </article>
+              <article class="kpi-card">
+                <span class="kpi-label">Catálogo y movimientos</span>
+                <strong class="kpi-value" id="kpiEntidades">—</strong>
+                <span class="kpi-sub" id="kpiMovimientosSub">0 movimientos registrados</span>
+              </article>
+            </div>
+
+            <div class="dashboard-panels">
+              <div class="card">
+                <div class="card-header">
+                  <h3>Productos con stock bajo</h3>
+                  <button class="btn btn-ghost btn-sm" data-goto="productos">Ver todos</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Código</th>
+                        <th>Producto</th>
+                        <th>Stock</th>
+                        <th>Mínimo</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lowStockTableBody">
+                      <tr>
+                        <td colspan="4" class="empty-cell">Cargando...</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h3>Últimos movimientos</h3>
+                  <button class="btn btn-ghost btn-sm" data-goto="movimientos">Ver todos</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Producto</th>
+                        <th>Tipo</th>
+                        <th>Cant.</th>
+                        <th>Motivo</th>
+                      </tr>
+                    </thead>
+                    <tbody id="recentMovsTableBody">
+                      <tr>
+                        <td colspan="4" class="empty-cell">Cargando...</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SECCIÓN: PRODUCTOS -->
+          <section id="section-productos" class="view-section">
+            <div class="toolbar">
+              <div class="filters">
+                <input
+                  type="search"
+                  id="prodSearch"
+                  class="input"
+                  placeholder="Buscar por código o nombre..."
+                />
+                <select id="prodFilterCategoria" class="input">
+                  <option value="">Todas las categorías</option>
+                </select>
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="prodFilterLowStock" />
+                  <span>Solo stock bajo</span>
+                </label>
+              </div>
+              <button class="btn btn-primary" id="btnNewProducto">+ Nuevo Producto</button>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Nombre</th>
+                      <th>Categoría</th>
+                      <th>Proveedor</th>
+                      <th>Precio</th>
+                      <th>Stock</th>
+                      <th class="actions-col">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="productosTableBody">
+                    <tr>
+                      <td colspan="7" class="empty-cell">Cargando productos...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- SECCIÓN: CATEGORÍAS -->
+          <section id="section-categorias" class="view-section">
+            <div class="toolbar">
+              <div class="filters">
+                <input
+                  type="search"
+                  id="catSearch"
+                  class="input"
+                  placeholder="Buscar categoría..."
+                />
+              </div>
+              <button class="btn btn-primary" id="btnNewCategoria">+ Nueva Categoría</button>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Nombre</th>
+                      <th>Descripción</th>
+                      <th>Productos</th>
+                      <th class="actions-col">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="categoriasTableBody">
+                    <tr>
+                      <td colspan="5" class="empty-cell">Cargando categorías...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- SECCIÓN: PROVEEDORES -->
+          <section id="section-proveedores" class="view-section">
+            <div class="toolbar">
+              <div class="filters">
+                <input
+                  type="search"
+                  id="provSearch"
+                  class="input"
+                  placeholder="Buscar por nombre, CUIT o email..."
+                />
+              </div>
+              <button class="btn btn-primary" id="btnNewProveedor">+ Nuevo Proveedor</button>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Nombre</th>
+                      <th>CUIT</th>
+                      <th>Email</th>
+                      <th>Teléfono</th>
+                      <th>Dirección</th>
+                      <th>Productos</th>
+                      <th class="actions-col">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="proveedoresTableBody">
+                    <tr>
+                      <td colspan="7" class="empty-cell">Cargando proveedores...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- SECCIÓN: MOVIMIENTOS -->
+          <section id="section-movimientos" class="view-section">
+            <div class="toolbar">
+              <div class="filters">
+                <select id="movFilterTipo" class="input">
+                  <option value="">Todos los tipos</option>
+                  <option value="ENTRADA">ENTRADA</option>
+                  <option value="SALIDA">SALIDA</option>
+                  <option value="AJUSTE">AJUSTE</option>
+                </select>
+              </div>
+              <button class="btn btn-primary" id="btnNewMovimiento">+ Registrar Movimiento</button>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Producto</th>
+                      <th>Tipo</th>
+                      <th>Cantidad</th>
+                      <th>Motivo</th>
+                      <th>Usuario</th>
+                      <th class="actions-col">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="movimientosTableBody">
+                    <tr>
+                      <td colspan="7" class="empty-cell">Cargando movimientos...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Modal genérico (Auth y formularios CRUD) -->
+    <div class="modal-backdrop hidden" id="modalBackdrop" role="dialog" aria-modal="true">
+      <div class="modal">
+        <div class="modal-header">
+          <h3 id="modalTitle">Título</h3>
+          <button class="icon-btn" id="modalCloseBtn" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-body" id="modalBody"></div>
+      </div>
+    </div>
+
+    <!-- Contenedor de notificaciones toast -->
+    <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

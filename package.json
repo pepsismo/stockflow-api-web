@@ -1,0 +1,30 @@
+{
+  "name": "stockflow-api-web",
+  "version": "1.0.0",
+  "description": "Sistema web y API REST adaptable a aplicaciones (Node.js, Express, MySQL, JWT, bcrypt y frontend HTML/CSS/JS con fetch).",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:init": "node src/scripts/initDb.js",
+    "test": "node --test src/tests/*.test.js"
+  },
+  "keywords": [
+    "nodejs",
+    "express",
+    "mysql",
+    "rest-api",
+    "jwt",
+    "bcrypt",
+    "crud"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "bcrypt": "^5.1.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.12.0"
+  }
+}
